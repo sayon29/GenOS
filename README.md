@@ -30,7 +30,7 @@ GENOS_DATA_DIR=./data
 
 Set `GEMINI_API_KEY` to a Gemini Developer API key from Google AI Studio. Use a project with free-tier access; GenOS does not require a paid subscription or enable billing. Availability and quotas depend on your account and model. GenOS never changes providers or models automatically. A model unavailable to your account produces a configuration error; select another structured-output-compatible Gemini model through `LLM_MODEL` only. No OpenAI key is used.
 
-The [official Google Gen AI SDK documentation](https://googleapis.github.io/python-genai/) describes the structured JSON API used by the adapter. The canonical Pydantic schema stays local; Gemini-specific annotation removal happens inside its adapter. All responses undergo independent structural and semantic validation.
+The [official Google Gen AI SDK documentation](https://googleapis.github.io/python-genai/) describes the structured JSON API used by the adapter. The canonical Pydantic schema stays local; Gemini receives a smaller structural schema built inside its adapter. All responses undergo independent structural and semantic validation.
 
 Shell environment variables override `.env`. Relative data paths resolve from this repository root even when launched from another directory. Timeout is per request (maximum 300 seconds); retries are additional attempts (0–5), with bounded backoff for rate limits, server failures, network errors and timeouts. Authentication/configuration errors, refusals and malformed output are not retried.
 
@@ -57,6 +57,33 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q
 ```
 
 Tests use temporary data directories and mocked cloud responses; they never make billed/cloud calls. A real Gemini request requires your local key and account access, so it is a separate manual acceptance check.
+
+## Diagnosing live generation
+
+The adapter uses `GenerateContentConfig(response_mime_type='application/json', response_json_schema=...)`, not `response_schema`. With the installed google-genai 1.75.0 SDK, this serializes to `generationConfig.responseJsonSchema`; the SDK passes that JSON schema through to the API. Offline HTTP-transport tests verify the actual serialized request and actual SDK error handling without contacting Google.
+
+The previous adapter retained nested array limits (`collections: 10`, `fields: 30`, `options: 100`, `components: 50`), regex/length constraints, `$defs`/`$ref`, and nullable unions. It also incorrectly reported every HTTP 400 as model/configuration unavailability, discarding the useful error details. Google documents that [schema complexity can cause HTTP 400](https://ai.google.dev/gemini-api/docs/structured-output#simplifying-complex-schemas), especially with nested array bounds. This is a plausible explanation for rejection of the original request, not a confirmed diagnosis of any particular server response.
+
+The adapter now inlines local references and sends only shape, required fields, enums (including conversion of `const`), and nullable `anyOf` branches. It omits array bounds, regexes and other local constraints from the generation grammar. Supported nullable unions remain intact; references and constraints are not categorically unsupported by Gemini. The full canonical Pydantic schema and semantic checks remain unchanged and reject invalid lengths, counts, identifiers, extra properties and references before saving. A simpler generation grammar cannot guarantee semantic validity.
+
+Inspect the complete generation schema **offline**, without loading `.env`, initializing a cloud client, or making a request:
+
+```bash
+source .venv/bin/activate
+python3 -m genos.llm.gemini_provider > /tmp/genos-gemini-schema.json
+```
+
+For a manual live acceptance check, keep your existing `.env` and configured model, then explicitly select live mode (the shell overrides any mock setting in `.env`):
+
+```bash
+GENOS_MODE=live LLM_PROVIDER=gemini python3 main.py --llm-diagnostics
+```
+
+Starting this command does not contact Gemini. Clicking **Generate Application** makes a live request. Use the expense tracker prompt from the Launch section. Confirm the new window opens; add a record; verify its table and total; close and reopen the app and confirm persistence. Also run `python3 main.py --mock` to check the offline path.
+
+Diagnostics go to the terminal and enable only the adapter's logger, not SDK or HTTP debugging. They report the SDK version, schema size/hash, and actual API HTTP status, allowlisted API status, recognized schema keywords and error categories (such as `schema_complexity`). They do **not** print the raw API exception/message/body, request headers, prompts, model output, credentials, project identifiers or local records. Unrecognized error text is deliberately withheld rather than relying on incomplete secret redaction. Share these sanitized diagnostic lines if generation still fails. HTTP 400 now reports request/schema rejection; HTTP 404 separately reports model lookup failure. Neither is retried.
+
+No live API request was made to verify this fix. Successful local serialization and mocked server responses establish SDK compatibility and error handling, but cannot establish that Google's current server accepts the schema or that a particular output passes local validation. Those require the manual live check above.
 
 ## Adding another provider
 
