@@ -269,3 +269,15 @@ runpy.run_module('genos.llm.gemini_provider', run_name='__main__')
 '''
     result = subprocess.run([sys.executable, '-c', code], check=True, capture_output=True, text=True)
     assert json.loads(result.stdout)['response_json_schema'] == gemini_schema(AppSpec.model_json_schema())
+
+
+def test_client_cleanup_failure_cannot_replace_success_or_safe_error(client, raw, caplog):
+    import logging
+    client.close.side_effect = ValueError('PRIVATE-SDK-CLEANUP-DETAILS')
+    client.models.generate_content.return_value = response(json.dumps(raw))
+    with caplog.at_level(logging.DEBUG, logger='genos.llm.gemini_provider'):
+        assert GeminiProvider(Settings(api_key='private-key')).generate('prompt', {}) == raw
+        client.models.generate_content.side_effect = errors.APIError(401, {'error': {'message': 'PRIVATE-AUTH'}})
+        with pytest.raises(LLMError, match='authentication failed') as error:
+            GeminiProvider(Settings(api_key='private-key')).generate('prompt', {})
+    assert 'PRIVATE' not in str(error.value) and 'PRIVATE' not in caplog.text

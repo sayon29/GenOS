@@ -167,7 +167,12 @@ class GeminiProvider(LLMProvider):
                     raise LLMError(message) from None
                 time.sleep(min(2 ** attempt, 4))
         finally:
-            client.close()
+            try:
+                client.close()
+            except Exception:
+                # Cleanup must not replace a successful result or sanitized
+                # generation error with a raw SDK exception (possibly secret).
+                logger.debug('Gemini client cleanup failed; details withheld.')
 
 
 if __name__ == '__main__':

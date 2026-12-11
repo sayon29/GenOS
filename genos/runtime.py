@@ -25,6 +25,9 @@ class RecordForm(QWidget):
                 widget.addItems(f.options)
             elif f.type == 'date':
                 widget = QDateEdit(QDate.currentDate())
+                # Match Python's validated ISO-date range rather than Qt's
+                # default lower bound (which clamps older saved dates).
+                widget.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
                 widget.setDisplayFormat('yyyy-MM-dd')
                 widget.setCalendarPopup(True)
             else:
@@ -44,7 +47,9 @@ class RecordForm(QWidget):
                 enabled.toggled.connect(widget.setEnabled)
                 self.included[f.id] = enabled
                 row.addWidget(enabled)
-            layout.addRow(f.label + (' *' if f.required else ''), container)
+            label = QLabel(f.label + (' *' if f.required else ''))
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            layout.addRow(label, container)
             if payload is not None and payload.get(f.id) is not None:
                 value = payload[f.id]
                 if f.type == 'boolean':
@@ -116,7 +121,9 @@ class RuntimeWindow(QMainWindow):
             box = QGroupBox(c.label)
             body = QVBoxLayout(box)
             layout.addWidget(box)
-            fields = [f for f in collections[c.collection].fields if not c.fields or f.id in c.fields]
+            collection_fields = collections[c.collection].fields
+            by_id = {f.id: f for f in collection_fields}
+            fields = [by_id[field_id] for field_id in c.fields] if c.fields else collection_fields
             if c.type == 'form':
                 form = RecordForm(fields)
                 self.forms[c.id] = form
@@ -147,7 +154,10 @@ class RuntimeWindow(QMainWindow):
     def show_error(self, error):
         # Input validation messages are safe; do not expose raw database errors.
         message = str(error) if isinstance(error, ValueError) else 'Local storage operation failed. Check the data directory.'
-        QMessageBox.warning(self, 'GenOS', message)
+        dialog = QMessageBox(QMessageBox.Icon.Warning, 'GenOS', message,
+                             QMessageBox.StandardButton.Ok, self)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.exec()
 
     def refresh(self):
         for c, table, fields in self.tables.values():

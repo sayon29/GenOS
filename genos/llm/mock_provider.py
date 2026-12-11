@@ -5,5 +5,8 @@ from .base import LLMProvider
 
 class MockProvider(LLMProvider):
     def generate(self, prompt: str, schema: dict) -> dict:
-        name = 'expense' if any(w in prompt.lower() for w in ('expense', 'spending', 'transaction')) else 'notes'
-        return json.loads((Path(__file__).parent.parent / 'fixtures' / f'{name}.json').read_text())
+        fixtures = Path(__file__).parent.parent / 'fixtures'
+        catalog = json.loads((fixtures / 'catalog.json').read_text(encoding='utf-8'))
+        name = next((route['fixture'] for route in catalog['routes']
+                     if any(keyword in prompt.lower() for keyword in route['keywords'])), catalog['default'])
+        return json.loads((fixtures / name).read_text(encoding='utf-8'))

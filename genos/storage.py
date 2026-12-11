@@ -3,6 +3,7 @@ import math
 import sqlite3
 from datetime import date
 from contextlib import contextmanager
+from pathlib import Path
 from uuid import uuid4
 from .schema import Collection
 
@@ -42,19 +43,25 @@ def validate_record(collection: Collection, payload: dict) -> dict:
 
 
 class RecordStore:
-    def __init__(self, path, spec):
-        self.path = path
+    def __init__(self, path, spec, *, initialize=True):
+        self.path = Path(path)
         self.collections = {c.id: c for c in spec.collections}
-        with self.connect() as db:
+        with self.connect(create=initialize) as db:
+            if not initialize:
+                db.execute('SELECT id, collection_id, payload, created_at, updated_at FROM records LIMIT 0')
+                return
             db.execute('''CREATE TABLE IF NOT EXISTS records (
                 id TEXT PRIMARY KEY, collection_id TEXT NOT NULL, payload TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                 updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))''')
 
     @contextmanager
-    def connect(self):
+    def connect(self, *, create=False):
         # Transactions commit/rollback, then always release the connection.
-        db = sqlite3.connect(self.path)
+        if self.path.is_symlink():
+            raise ValueError('Application databases cannot be symbolic links.')
+        mode = 'rwc' if create else 'rw'
+        db = sqlite3.connect(self.path.absolute().as_uri() + '?mode=' + mode, uri=True)
         try:
             with db:
                 yield db

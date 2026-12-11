@@ -82,3 +82,60 @@ def test_invalid_response_keeps_launcher_apps(qtbot, tmp_path, spec, monkeypatch
     assert launcher.status.text() == 'Invalid specification'
     assert launcher.apps.count() == 1
     launcher.close()
+
+
+def test_manifest_field_order_and_plain_text_labels(qtbot, tmp_path):
+    from PySide6.QtWidgets import QLabel
+    from genos.verifier import validate_spec
+    spec = validate_spec({'schema_version': '1.0', 'name': 'Generic order test', 'description': '',
+        'collections': [{'id': 'items', 'label': 'Items', 'fields': [
+            {'id': 'alpha', 'label': '<img src="file:///invalid">', 'type': 'text'},
+            {'id': 'beta', 'label': 'Beta', 'type': 'text'}]}],
+        'components': [
+            {'id': 'entry', 'type': 'form', 'label': 'Entry', 'collection': 'items',
+             'fields': ['beta', 'alpha'], 'operation': 'create'},
+            {'id': 'rows', 'type': 'table', 'label': 'Rows', 'collection': 'items', 'fields': ['beta', 'alpha']}]})
+    manager = ApplicationManager(tmp_path)
+    app_id = manager.save_new(spec)
+    window = RuntimeWindow(spec, manager.store(app_id))
+    qtbot.addWidget(window)
+    assert list(window.forms['entry'].inputs) == ['beta', 'alpha']
+    table = window.tables['rows'][1]
+    assert [table.horizontalHeaderItem(i).text() for i in range(2)] == ['Beta', '<img src="file:///invalid">']
+    labels = window.forms['entry'].findChildren(QLabel)
+    assert all(label.textFormat() == Qt.TextFormat.PlainText for label in labels)
+
+
+def test_record_error_dialog_treats_labels_as_plain_text(qtbot, tmp_path, spec, monkeypatch):
+    manager = ApplicationManager(tmp_path)
+    app_id = manager.save_new(spec)
+    window = RuntimeWindow(spec, manager.store(app_id))
+    qtbot.addWidget(window)
+    captured = []
+    def inspect_dialog(dialog):
+        captured.append((dialog.textFormat(), dialog.text()))
+        return QMessageBox.StandardButton.Ok
+    monkeypatch.setattr(QMessageBox, 'exec', inspect_dialog)
+    window.show_error(ValueError('<img src="file:///invalid"> is required.'))
+    assert captured == [(Qt.TextFormat.PlainText, '<img src="file:///invalid"> is required.')]
+
+
+def test_generic_form_round_trips_all_field_types_and_optional_values(qtbot):
+    from genos.schema import Collection
+    collection = Collection(id='items', label='Items', fields=[
+        {'id': 'text', 'label': 'Text', 'type': 'text'},
+        {'id': 'body', 'label': 'Body', 'type': 'multiline_text'},
+        {'id': 'integer', 'label': 'Integer', 'type': 'integer'},
+        {'id': 'number', 'label': 'Number', 'type': 'number'},
+        {'id': 'boolean', 'label': 'Boolean', 'type': 'boolean'},
+        {'id': 'date', 'label': 'Date', 'type': 'date'},
+        {'id': 'choice', 'label': 'Choice', 'type': 'enum', 'options': ['A', 'B']},
+        {'id': 'optional', 'label': 'Optional', 'type': 'text', 'required': False}])
+    payload = {'text': 'Text', 'body': 'Line one\nLine two', 'integer': -(2**63),
+               'number': 1.25, 'boolean': False, 'date': '0001-01-01', 'choice': 'B', 'optional': None}
+    form = RecordForm(collection.fields, payload)
+    qtbot.addWidget(form)
+    assert form.values() == payload
+    form.included['optional'].setChecked(True)
+    form.inputs['optional'].setText('Included')
+    assert form.values()['optional'] == 'Included'

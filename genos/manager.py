@@ -2,7 +2,7 @@ import json
 import shutil
 from uuid import UUID, uuid4
 from .storage import RecordStore
-from .verifier import validate_spec
+from .verifier import validate_spec, SpecificationError
 
 
 class ApplicationManager:
@@ -27,7 +27,9 @@ class ApplicationManager:
         staging = self.apps_dir / ('.' + app_id)
         staging.mkdir()
         try:
-            (staging / 'manifest.json').write_text(spec.model_dump_json(indent=2), encoding='utf-8')
+            # Pretty printing can more than double the size and produce a
+            # manifest the 100 KB loader refuses, despite valid input.
+            (staging / 'manifest.json').write_text(spec.model_dump_json(), encoding='utf-8')
             RecordStore(staging / 'data.db', spec)
             staging.rename(self.directory(app_id))
         except Exception:
@@ -37,9 +39,14 @@ class ApplicationManager:
 
     def load(self, app_id):
         path = self.directory(app_id) / 'manifest.json'
+        if path.is_symlink():
+            raise ValueError('Application manifests cannot be symbolic links.')
         if path.stat().st_size > 100_000:
             raise ValueError('Saved manifest exceeds 100 KB.')
-        return validate_spec(json.loads(path.read_text(encoding='utf-8')))
+        try:
+            return validate_spec(json.loads(path.read_text(encoding='utf-8')))
+        except (UnicodeError, RecursionError):
+            raise SpecificationError('Saved manifest has invalid encoding or excessive nesting.') from None
 
     def list_apps(self):
         apps, errors = [], []
@@ -53,7 +60,8 @@ class ApplicationManager:
         return apps, errors
 
     def store(self, app_id):
-        return RecordStore(self.directory(app_id) / 'data.db', self.load(app_id))
+        # Opening an existing app must never silently replace a missing DB.
+        return RecordStore(self.directory(app_id) / 'data.db', self.load(app_id), initialize=False)
 
     def delete(self, app_id):
         shutil.rmtree(self.directory(app_id))

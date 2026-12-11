@@ -83,7 +83,48 @@ Starting this command does not contact Gemini. Clicking **Generate Application**
 
 Diagnostics go to the terminal and enable only the adapter's logger, not SDK or HTTP debugging. They report the SDK version, schema size/hash, and actual API HTTP status, allowlisted API status, recognized schema keywords and error categories (such as `schema_complexity`). They do **not** print the raw API exception/message/body, request headers, prompts, model output, credentials, project identifiers or local records. Unrecognized error text is deliberately withheld rather than relying on incomplete secret redaction. Share these sanitized diagnostic lines if generation still fails. HTTP 400 now reports request/schema rejection; HTTP 404 separately reports model lookup failure. Neither is retried.
 
-No live API request was made to verify this fix. Successful local serialization and mocked server responses establish SDK compatibility and error handling, but cannot establish that Google's current server accepts the schema or that a particular output passes local validation. Those require the manual live check above.
+The user confirmed successful manual live Gemini generation after the schema fix. The final architecture audit made no new live API requests; its provider tests use mocked responses and intercepted HTTP transports.
+
+## Phase 1 final architecture audit
+
+Phase 1 is ready as a foundation for Phase 2. The audit verified these boundaries:
+
+Final audit test run: `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` — **95 passed in 3.05 seconds**. All seven pre-existing data/configuration files remained byte-for-byte unchanged, and no user data files were added or removed.
+
+| Check | Finding and evidence |
+| --- | --- |
+| Generic runtime | Forms, tables and metrics depend only on manifest types and references. No business-specific conditionals exist in the runtime. Mock selection keywords live in `fixtures/catalog.json`; the launcher prompt is illustrative text only. |
+| Declarative AI output | Providers return decoded JSON dictionaries. No generated modules, SQL, shell commands or interpreter execution are used. |
+| Provider isolation | Gemini SDK imports, schema transformation, retry logic and diagnostic interpretation stay inside its adapter. Configuration and factory routing name the provider but do not use SDK objects. |
+| Manifest validation | Generation, publication and saved-manifest loading all run strict Pydantic and semantic checks. Unknown fields, invalid identifiers/references/operations, duplicates and incompatible metrics are rejected. |
+| Application isolation | Locally assigned UUIDs select independent manifest/SQLite directories. Matching names do not replace apps. Symbolic links for app directories, manifests and databases are rejected. |
+| Persistence | A regression test saves in one Python process and opens/edits/deletes in another. Opening an existing app now requires its existing DB and expected records table. |
+| Offline independence | A separate-process UI test opens saved apps and performs CRUD with no key, an unimplemented provider, blocked SDK imports and blocked socket connections. |
+| Failed creation | A new app is published by directory rename only after validation, manifest write and DB initialization. Injected manifest-write, DB-initialization and publication failures leave existing files unchanged and remove staging directories. |
+| Privacy | Generation receives the explicit prompt and canonical schema, without stored records or configured credentials in model contents. The key is used for API authentication. Diagnostics allowlist facts and never log raw API/cleanup errors. Labels/error messages render as plain text. |
+| SQLite safety | Static schema/queries, parameterized data values and transactions are used throughout. Cross-app/cross-collection and SQL-injection regressions preserve unrelated records. |
+| Generation schema | The smaller Gemini grammar does not change canonical local constraints. Regression tests still reject invalid lengths, IDs, counts, references, extra properties and enum definitions. |
+| Phase 2 foundation | Stable field/collection IDs, schema versioning, provider abstraction and separated storage/runtime layers support future work. Phase 2 features themselves are not implemented. |
+
+The audit fixed these confirmed defects:
+
+- Pretty serialization could expand a valid manifest beyond the 100 KB loader limit. Newly saved manifests use compact JSON, with a regression covering a valid specification whose indented form exceeds that limit.
+- SQLite's default create behavior silently replaced missing databases with empty ones. Existing-app opens and subsequent CRUD now use SQLite's `mode=rw`, validate the existing table, and do not initialize or repair it. Only new app creation permits DB initialization.
+- Malformed UTF-8 or excessively nested saved JSON could crash launcher listing. Broken apps are reported and healthy apps remain accessible.
+- Manifest/database file symlinks could alias another app's files despite the app-directory check. They are now rejected.
+- SDK cleanup exceptions could mask a successful response or replace a safe generation error with a raw exception. Cleanup failures now emit only a fixed sanitized diagnostic.
+- Form labels and validation dialogs could interpret generated text as rich text. They now explicitly use plain text. Form/table fields also honor their manifest reference order.
+- Qt's default date range could silently clamp an older valid stored date during editing. Date widgets now support the full ISO-date range accepted by local validation.
+
+No existing app, database or `.env` was migrated, rewritten or deleted during the audit. Tests operate only in temporary directories. Existing data/configuration file hashes were checked before and after the work.
+
+Current reliability limits and Phase 2 prerequisites:
+
+- Data is local and unencrypted; back up the data directory. Large tables are loaded in memory, and separate open views refresh their own changes rather than subscribing to shared updates.
+- Ordinary caught creation failures are cleaned up. A process crash, forced termination or failed filesystem cleanup can leave a hidden staging directory; the launcher ignores it. Full power-loss durability and automatic recovery/cleanup are not guaranteed.
+- Corrupted/missing databases are reported, not silently repaired. The audit did not inspect or modify private record contents in existing user databases.
+- Before implementing modification/history/rollback, design explicit schema migrations and immutable revision snapshots; validate a candidate before publication, back up records, and make manifest/data transitions recoverable as one unit. Rollback must address both the manifest and data compatibility. The current new-app staging mechanism alone is not a modification/rollback implementation.
+- Charts require generic schema, verifier and renderer extensions. Keep provider-specific changes inside adapters and keep existing version-1 manifests readable. No charts, modifications, history, migrations or rollback were added in this audit.
 
 ## Adding another provider
 
