@@ -30,6 +30,8 @@ class Launcher(QMainWindow):
         self.settings, self.manager = settings, manager
         self.worker = None
         self.windows = []
+        self.modification_dialogs = {}
+        self.history_dialogs = []
         self.setWindowTitle('GenOS')
         self.resize(650, 650)
         content = QWidget()
@@ -95,10 +97,61 @@ class Launcher(QMainWindow):
             self.status.setText('Could not save or open the application. Check the data directory.')
 
     def open_app(self, app_id):
-        window = RuntimeWindow(self.manager.load(app_id), self.manager.store(app_id))
+        window = RuntimeWindow(self.manager.load(app_id), self.manager.store(app_id), managed=True)
+        window.modify_requested.connect(lambda: self.modify_app(app_id))
+        window.history_requested.connect(lambda: self.show_history(app_id))
+        window.records_changed.connect(lambda: self.refresh_records(app_id, window))
+        window.modify_button.setEnabled(app_id not in self.modification_dialogs)
         self.windows.append(window)
         window.destroyed.connect(lambda: self.windows.remove(window) if window in self.windows else None)
         window.show()
+
+    def refresh_records(self, app_id, origin):
+        for window in list(self.windows):
+            if window is not origin and window.store.path.parent.name == app_id:
+                try:
+                    window.refresh()
+                except Exception:
+                    self.status.setText('Could not refresh an application view. Reopen it to check local storage.')
+
+    def definition_changed(self, app_id):
+        self.reload()
+        spec = self.manager.load(app_id)
+        for window in list(self.windows):
+            if window.store.path.parent.name == app_id:
+                window.reload_definition(spec, self.manager.store(app_id))
+                window.modify_button.setEnabled(app_id not in self.modification_dialogs)
+
+    def modify_app(self, app_id):
+        if app_id in self.modification_dialogs:
+            self.modification_dialogs[app_id].raise_()
+            return
+        from .evolution_ui import ModificationDialog
+        try:
+            dialog = ModificationDialog(self.manager, app_id, self.settings, self.definition_changed, self)
+            self.modification_dialogs[app_id] = dialog
+            def released():
+                self.modification_dialogs.pop(app_id, None)
+                for window in list(self.windows):
+                    if window.store.path.parent.name == app_id:
+                        window.modify_button.setEnabled(True)
+            dialog.destroyed.connect(released)
+            for window in self.windows:
+                if window.store.path.parent.name == app_id:
+                    window.modify_button.setEnabled(False)
+            dialog.show()
+        except Exception:
+            self.status.setText('Could not open modification. Check the application revision history.')
+
+    def show_history(self, app_id):
+        from .evolution_ui import HistoryDialog
+        try:
+            dialog = HistoryDialog(self.manager, app_id, self.definition_changed, self)
+            self.history_dialogs.append(dialog)
+            dialog.destroyed.connect(lambda: self.history_dialogs.remove(dialog) if dialog in self.history_dialogs else None)
+            dialog.show()
+        except Exception:
+            self.status.setText('Could not read version history. Preserve the application directory and check recovery.')
 
     def open_selected(self):
         if self.apps.currentItem():
@@ -111,6 +164,12 @@ class Launcher(QMainWindow):
         item = self.apps.currentItem()
         if item and QMessageBox.question(self, 'Delete application', 'Permanently delete this application and all its records?') == QMessageBox.StandardButton.Yes:
             app_id = item.data(Qt.ItemDataRole.UserRole)
+            if app_id in self.modification_dialogs:
+                self.status.setText('Close or cancel the modification dialog before deleting this application.')
+                return
+            for dialog in list(self.history_dialogs):
+                if dialog.app_id == app_id:
+                    dialog.close()
             # Close open views before removing their database.
             for window in list(self.windows):
                 if window.store.path.parent.name == app_id:
@@ -122,10 +181,13 @@ class Launcher(QMainWindow):
                 self.status.setText('Could not delete the application. Check directory permissions.')
 
     def closeEvent(self, event):
-        if self.worker is not None and self.worker.isRunning():
+        if (self.worker is not None and self.worker.isRunning()) or any(
+            dialog.worker is not None for dialog in self.modification_dialogs.values()):
             self.status.setText('Generation is still running. Wait for completion before closing GenOS.')
             event.ignore()
             return
+        for dialog in list(self.modification_dialogs.values()) + list(self.history_dialogs):
+            dialog.close()
         for window in list(self.windows):
             window.close()
         event.accept()

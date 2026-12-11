@@ -1,22 +1,23 @@
-# GenOS — Phase 1
+# GenOS — Phase 2
 
-GenOS is a native desktop launcher that generates declarative applications and runs them locally. It supports generic text, multiline text, integer, number, boolean, date and enum fields; headings, paragraphs, forms, editable/deletable tables; and sum/count metrics. No generated code executes. AI modifications and charts are reserved for later phases.
+GenOS is a native Ubuntu desktop launcher for declarative, AI-generated applications. Its trusted local runtime renders forms, tables, headings, paragraphs, metrics and Matplotlib pie/bar charts. Phase 2 adds AI modification previews, compatibility verification, immutable manifest revisions and offline rollback. No generated code executes.
 
-## Ubuntu setup
+## Ubuntu setup and configuration
 
-Python 3.10 or newer is required. From the repository root:
+Use Python 3.10 or newer and the existing project virtual environment when available:
 
 ```bash
 sudo apt update
 sudo apt install python3-venv libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
+# Only if you do not already have a project virtual environment:
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-# Only when .env does not already exist:
+python3 -m pip install -r requirements.txt
+# Only if .env does not already exist:
 test -e .env || cp .env.example .env
 ```
 
-Edit `.env` locally; never commit it:
+Configuration is read with python-dotenv. Shell values override `.env`; relative data paths resolve from the repository root, regardless of the launch directory.
 
 ```dotenv
 GENOS_MODE=live
@@ -28,110 +29,166 @@ LLM_MAX_RETRIES=2
 GENOS_DATA_DIR=./data
 ```
 
-Set `GEMINI_API_KEY` to a Gemini Developer API key from Google AI Studio. Use a project with free-tier access; GenOS does not require a paid subscription or enable billing. Availability and quotas depend on your account and model. GenOS never changes providers or models automatically. A model unavailable to your account produces a configuration error; select another structured-output-compatible Gemini model through `LLM_MODEL` only. No OpenAI key is used.
-
-The [official Google Gen AI SDK documentation](https://googleapis.github.io/python-genai/) describes the structured JSON API used by the adapter. The canonical Pydantic schema stays local; Gemini receives a smaller structural schema built inside its adapter. All responses undergo independent structural and semantic validation.
-
-Shell environment variables override `.env`. Relative data paths resolve from this repository root even when launched from another directory. Timeout is per request (maximum 300 seconds); retries are additional attempts (0–5), with bounded backoff for rate limits, server failures, network errors and timeouts. Authentication/configuration errors, refusals and malformed output are not retried.
-
-## Launch
+Set your Gemini Developer API key locally. Keep `.env` private. GenOS does not require OpenAI credentials, enable billing, change providers/models, or fall back to mock responses. Account/model availability and free-tier quotas depend on your Gemini account. Timeout is per request (0–300 seconds, excluding zero); retries are additional attempts (0–5). Only transient failures receive bounded retries.
 
 ```bash
 source .venv/bin/activate
-python main.py              # live generation, per configuration
-python main.py --mock       # offline demonstration, no credentials
-# Equivalent offline setting:
-GENOS_MODE=mock python main.py
+python3 main.py --mock                         # fully offline demo
+GENOS_MODE=live LLM_PROVIDER=gemini python3 main.py --llm-diagnostics
 ```
 
-Enter `Create a personal expense tracker with amount, category, description and date, a transaction table and total spending.` and click **Generate Application**. Add records with the form, select a table row to update/delete, and watch metrics refresh. Close and reopen from the launcher to verify persistence. Generate a notes application to exercise a different schema. Mock mode intentionally returns deterministic expense/notes fixtures (expense/spending/transaction keywords select expenses; otherwise notes); live mode genuinely calls Gemini and never substitutes fixtures.
+Starting GenOS, opening apps, CRUD, charts, history and rollback require neither cloud credentials nor network access. Only clicking generation or modification in live mode sends an API request. `--llm-diagnostics` enables only sanitized adapter diagnostics; it does not enable HTTP/SDK debugging.
 
-Launching GenOS, opening saved apps and CRUD require neither network nor an API key. Generation uses a worker thread; the launcher remains responsive. Wait for generation to finish before closing. Saved windows are independent local views; changes refresh their own window immediately and are visible in other windows when reopened.
+## Using application evolution
 
-Applications live at `data/apps/<local UUID>/manifest.json` and `data.db` under `GENOS_DATA_DIR`. The manifest defines ordered UI components, references and built-in operations. SQLite stores validated JSON records with IDs and timestamps. Names never identify or replace applications. Delete requires confirmation and removes all records. Back up the data directory to retain your apps. Data is local and unencrypted; only the generation prompt and schema are sent to Gemini, never saved records.
+Generate an application or open one from the launcher. Application UUIDs appear in launcher item tooltips. Names do not identify/replace apps.
+
+1. In its window, click **Modify with AI** and enter a presentation change.
+2. Click **Generate modification preview**. The cloud request runs in a worker thread; duplicate submissions are disabled.
+3. Review the deterministic comparison: added/removed/changed components, component order, application metadata and data-schema compatibility. Invalid/incompatible proposals cannot be applied.
+4. Click **Apply Changes** to create a revision and reload all open views of that application, or **Cancel** to discard it. Merely requesting a preview never changes the active manifest or database.
+5. Click **View version history**, select a revision and inspect its diff and full manifest. **Restore revision** creates a new rollback revision while preserving all current records. It does not restore historical record contents.
+
+Cancellation during an active request immediately discards its eventual result. The dialog waits for the bounded request to finish before closing, and GenOS prevents shutdown from destroying a running thread. Submit any unsaved form edits before applying or restoring a definition; rebuilding views clears unsubmitted inputs. One modification dialog per app is allowed. A restore or another update invalidates an older preview, even when the resulting manifest is identical.
+
+Record changes refresh tables, metrics and charts across sibling windows in the same launcher. Applied modifications/rollback reload their definitions together. Separate GenOS processes use file locks and stale-revision checks; their already open views may need reopening to see another process's presentation changes.
+
+## Chart schema and behavior
+
+The canonical schema remains provider independent and accepts all Phase 1 `schema_version: "1.0"` manifests. The additive chart component uses:
+
+```json
+{
+  "id": "spending_by_category",
+  "type": "chart",
+  "label": "Spending by category",
+  "collection": "expenses",
+  "chart_type": "pie",
+  "group_by": "category",
+  "operation": "sum",
+  "value_field": "amount"
+}
+```
+
+This is an illustrative component; its collection and fields must exist in that app. `chart_type` supports `pie` and `bar`. `operation` supports grouped `sum` (requires a numeric `value_field`) and grouped `count` (omit/null `value_field`). Grouping supports text, enum, boolean, date and integer fields. Chart `fields` and `actions` must be empty/omitted. Chart-only properties must be omitted/null on other components.
+
+Calculations live in `aggregation.py`; rendering uses [Matplotlib's native Qt embedding](https://matplotlib.org/stable/gallery/user_interfaces/embedding_in_qt_sgskip.html), without pyplot or a web server. Labels wrap, pie legends show totals, and bars display values. Missing optional groups get a distinct missing-value label. Missing sum values contribute zero; counts include the record. Empty datasets show an empty state. Pie charts omit zero slices, show a message for all-zero data, and reject negative group totals with an explanatory state; bars support zero and negative totals. All of this is local.
+
+Phase 2 preserves stored collection/field IDs, field types, enum options and required constraints exactly. It permits display labels/order, headings, descriptions, application names and supported components to change. Adding/deleting stored fields or collections, changing constraints/default semantics, and database migrations are rejected. Field defaults are not a supported schema property. Older GenOS builds will not understand new chart components.
+
+## Storage, revisions and recovery
+
+```text
+data/apps/<local-UUID>/
+    manifest.json
+    data.db
+    .revision.lock
+    versions/
+        0001.json
+        0002.json
+    .pending-revision.json     # present only while an approved update is pending
+```
+
+`manifest.json` is the active plain manifest; `data.db` contains validated JSON records in SQLite. Revision files are envelopes containing the manifest, sequential revision number, UTC creation time, modification description, revision kind and optional restored-from revision. Publication never replaces an existing revision file.
+
+New apps receive revision 1 inside their creation staging directory. Existing Phase 1 apps open without migration; the first history/modification operation lazily snapshots their current validated manifest as revision 1. That initialization does not rewrite the active manifest or touch the database. No app needs regeneration. Existing files were preserved during Phase 2 implementation, including `.env`; automated tests use temporary directories.
+
+Updates are **not collectively atomic across all files**. The protocol is:
+
+1. Under an application `flock`, recover any prior pending update, validate the current revision and recheck compatibility and the preview's app identity/revision/hash.
+2. Fsync and atomically publish a pending journal containing the approved candidate and base revision/hash. Its durable publication is the commit intent.
+3. Publish the fsynced immutable revision with an atomic, no-clobber hard link.
+4. Replace `manifest.json` with `os.replace` of a fsynced temporary file; fsync directories.
+5. Remove the journal and fsync the application directory.
+
+If interrupted after durable intent, loading/history automatically completes the **approved** update forward. An error after intent can therefore mean the update is pending or already committed: reopen the app to recover/check its revision; do not blindly reapply the preview. Recovery is idempotent and does not add a duplicate revision. Failures before intent leave the active definition untouched. Record files are never opened by revision management. Rollback uses this same protocol and produces the next revision rather than deleting newer snapshots.
+
+If a journal, immutable snapshot or active manifest conflicts with recorded history, GenOS refuses to overwrite it and reports a recovery error. Preserve the entire application directory and restore a consistent backup; do not manually remove the journal or edit snapshot files to bypass recovery. Direct manifest edits after history initialization are detected as inconsistent. Temporary `.revision-*` files left by a hard crash are not active revisions and are ignored. Hardware/filesystem failures cannot be repaired automatically; back up the complete app directory. Local data and history are unencrypted. Snapshot immutability is enforced by GenOS publication, not protection against a local user deliberately editing files.
+
+The Phase 1 audit fixes remain in place: compact manifests stay within the loader limit, missing/corrupt databases are not silently recreated, symbolic links are rejected, malformed manifests cannot disrupt healthy-app listing, labels are plain text, ISO dates round-trip, and provider cleanup errors remain sanitized.
+
+## LLM privacy and portability
+
+Both generation and modification call `LLMProvider.generate(prompt, schema)`. Modification sends the existing declarative manifest, supported capabilities and the user's explicit instruction; it has no database handle and never automatically sends records, database files, environment variables, unrelated files or API credentials as model contents. The key is used for API authentication. Avoid putting sensitive records/credentials into an instruction or manifest label yourself: those explicit task contents are sent to the model and instructions are retained in local revision descriptions.
+
+Only `gemini_provider.py` imports the Gemini SDK and transforms the canonical schema. Its existing simplified `response_json_schema` grammar is retained: inline references, basic structure, enums and nullable branches, without nested cardinality/regex constraints. All outputs still pass full local strict Pydantic, semantic and compatibility checks. No second Gemini implementation or fallback was introduced.
+
+```bash
+# Inspect the complete generation schema offline; does not read .env or create a client:
+python3 -m genos.llm.gemini_provider > /tmp/genos-gemini-schema.json
+```
+
+Diagnostics report SDK version, schema size/hash, actual HTTP status, allowlisted API status, recognized schema keywords and error categories. They withhold raw exception bodies/messages, headers, prompts, responses and credentials. HTTP 400 request/schema rejection is distinguished from HTTP 404 model lookup failure. The [official SDK documentation](https://googleapis.github.io/python-genai/) describes the JSON schema request parameter. User-confirmed Phase 1 live generation works; **Phase 2 live Gemini modification/chart-schema acceptance has not been tested**, because no live cloud calls were authorized or made. Actual SDK serialization is tested with an intercepted HTTP transport.
+
+To add a provider: implement a new adapter's `generate`, register it lazily in `llm/factory.py`, add optional configuration/dependencies and contract tests, and document setup. Keep SDKs, schema adaptation, retries and sanitized errors inside that adapter. The generation/modification services, runtime, storage, compatibility checks and saved apps must remain provider independent.
 
 ## Tests
 
 ```bash
-QT_QPA_PLATFORM=offscreen python -m pytest -q
+source .venv/bin/activate
+QT_QPA_PLATFORM=offscreen MPLCONFIGDIR=/tmp/genos-mpl-cache python3 -m pytest -q
 ```
 
-Tests use temporary data directories and mocked cloud responses; they never make billed/cloud calls. A real Gemini request requires your local key and account access, so it is a separate manual acceptance check.
+The pre-implementation baseline was 95 passing tests. All original tests are retained. Phase 2 adds schema, aggregation, native chart rendering/refresh, preview/apply/cancel, incompatible/stale proposals, sequential immutable history, app identity, concurrency, fault injection, recovery, rollback, data preservation, intercepted SDK serialization and offline process-restart tests. Automated tests never make real cloud requests.
 
-## Diagnosing live generation
+Final implementation run: **163 passed in 9.47 seconds**. `pip check` found no broken requirements. A native offscreen preview/apply and two-chart layout smoke check passed. All seven pre-existing data/configuration files were verified byte-for-byte unchanged; no user data files were added or removed.
 
-The adapter uses `GenerateContentConfig(response_mime_type='application/json', response_json_schema=...)`, not `response_schema`. With the installed google-genai 1.75.0 SDK, this serializes to `generationConfig.responseJsonSchema`; the SDK passes that JSON schema through to the API. Offline HTTP-transport tests verify the actual serialized request and actual SDK error handling without contacting Google.
+Phase 2 source changes:
 
-The previous adapter retained nested array limits (`collections: 10`, `fields: 30`, `options: 100`, `components: 50`), regex/length constraints, `$defs`/`$ref`, and nullable unions. It also incorrectly reported every HTTP 400 as model/configuration unavailability, discarding the useful error details. Google documents that [schema complexity can cause HTTP 400](https://ai.google.dev/gemini-api/docs/structured-output#simplifying-complex-schemas), especially with nested array bounds. This is a plausible explanation for rejection of the original request, not a confirmed diagnosis of any particular server response.
+| Files | Responsibility |
+| --- | --- |
+| `genos/schema.py`, `verifier.py`, `generation.py` | Additive chart definitions, semantic checks and supported capabilities. |
+| `genos/aggregation.py`, `charts.py` (new) | Local grouped calculations and native Matplotlib rendering. |
+| `genos/compatibility.py`, `modification.py` (new) | Exact storage compatibility, deterministic previews and provider-independent proposal generation. |
+| `genos/versions.py` (new), `manager.py` | Revision metadata, identity/revision tokens, immutable publication, journal recovery and manager integration. |
+| `genos/evolution_ui.py` (new), `runtime.py`, `launcher.py` | Threaded modification dialog, preview approval/cancellation, history/restore and synchronized app views. |
+| `genos/llm/mock_provider.py`, `genos/fixtures/` | Fixture-driven generation and deterministic evolution demo/test cases, including assignments. |
+| `tests/test_evolution.py`, `test_evolution_ui.py` (new), `test_gemini.py` | Phase 2 regressions and intercepted SDK request coverage; original Phase 1 tests retained. |
+| `requirements.txt`, `README.md`, `AGENTS.md` | Matplotlib dependency, acceptance/recovery instructions and permanent architecture invariants. |
 
-The adapter now inlines local references and sends only shape, required fields, enums (including conversion of `const`), and nullable `anyOf` branches. It omits array bounds, regexes and other local constraints from the generation grammar. Supported nullable unions remain intact; references and constraints are not categorically unsupported by Gemini. The full canonical Pydantic schema and semantic checks remain unchanged and reject invalid lengths, counts, identifiers, extra properties and references before saving. A simpler generation grammar cannot guarantee semantic validity.
+Mock mode routes fixture generation through `fixtures/catalog.json` (expenses, notes, assignments). Modification command routing is documented in `fixtures/modifications.json`: pie/bar additions (including both), chart/count-metric removal, chart reordering, heading rename, `invalid response` and `incompatible schema` test cases. This is a deterministic test/demo language, not a substitute for arbitrary live-language understanding. All runtime calculations remain generic.
 
-Inspect the complete generation schema **offline**, without loading `.env`, initializing a cloud client, or making a request:
+## Exact manual acceptance demonstration
+
+Run the complete scenario in mock mode first, in a disposable data directory so existing apps stay untouched:
 
 ```bash
 source .venv/bin/activate
-python3 -m genos.llm.gemini_provider > /tmp/genos-gemini-schema.json
+GENOS_DATA_DIR=/tmp/genos-phase2-acceptance python3 main.py --mock
 ```
 
-For a manual live acceptance check, keep your existing `.env` and configured model, then explicitly select live mode (the shell overrides any mock setting in `.env`):
+For a **user-initiated live check**, run instead (keep the configured model/key in your existing `.env`):
 
 ```bash
-GENOS_MODE=live LLM_PROVIDER=gemini python3 main.py --llm-diagnostics
+GENOS_DATA_DIR=/tmp/genos-phase2-live-acceptance GENOS_MODE=live LLM_PROVIDER=gemini python3 main.py --llm-diagnostics
 ```
 
-Starting this command does not contact Gemini. Clicking **Generate Application** makes a live request. Use the expense tracker prompt from the Launch section. Confirm the new window opens; add a record; verify its table and total; close and reopen the app and confirm persistence. Also run `python3 main.py --mock` to check the offline path.
+**A. Generate and enter records.** Enter: `Create a personal expense tracker with description, amount as number, category as enum Food/Travel/Education/Other, and date; an expense form, transaction table with editing/deleting, total spending sum, and transaction count.` Add the following records, choosing a valid date for each:
 
-Diagnostics go to the terminal and enable only the adapter's logger, not SDK or HTTP debugging. They report the SDK version, schema size/hash, and actual API HTTP status, allowlisted API status, recognized schema keywords and error categories (such as `schema_complexity`). They do **not** print the raw API exception/message/body, request headers, prompts, model output, credentials, project identifiers or local records. Unrecognized error text is deliberately withheld rather than relying on incomplete secret redaction. Share these sanitized diagnostic lines if generation still fails. HTTP 400 now reports request/schema rejection; HTTP 404 separately reports model lookup failure. Neither is retried.
+| Description | Category | Amount |
+| --- | --- | ---: |
+| Lunch | Food | 150 |
+| Coffee | Food | 100 |
+| Auto fare | Travel | 80 |
+| Bus ticket | Travel | 200 |
+| Textbook | Education | 500 |
 
-The user confirmed successful manual live Gemini generation after the schema fix. The final architecture audit made no new live API requests; its provider tests use mocked responses and intercepted HTTP transports.
+Verify total **1030**, count **5**, and note the launcher's UUID tooltip.
 
-## Phase 1 final architecture audit
+**B. Add charts.** Click Modify with AI and request: `Add a pie chart and a bar chart showing total spending grouped by category. Preserve all existing fields, records and functionality.` Generate the preview and apply. Verify Food **250**, Travel **280**, Education **500**, total **1030**, count **5**, unchanged UUID and five records. History should show revisions 1 and 2.
 
-Phase 1 is ready as a foundation for Phase 2. The audit verified these boundaries:
+**C. Remove components.** Request: `Remove the bar chart and transaction count metric. Keep the pie chart, expense form, transaction table and total spending.` Preview/apply. Verify only the bar chart and count metric disappear, with all records retained (revision 3).
 
-Final audit test run: `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` — **95 passed in 3.05 seconds**. All seven pre-existing data/configuration files remained byte-for-byte unchanged, and no user data files were added or removed.
+**D. Restore functionality without restoring data.** Add Dinner / Food / **200** with a valid date. Verify total **1230**. Open history, inspect revision 1 and click Restore revision. Verify charts disappear, count returns as **6**, total remains **1230**, and history contains all four revisions, with revision 4 marked rollback to 1.
 
-| Check | Finding and evidence |
-| --- | --- |
-| Generic runtime | Forms, tables and metrics depend only on manifest types and references. No business-specific conditionals exist in the runtime. Mock selection keywords live in `fixtures/catalog.json`; the launcher prompt is illustrative text only. |
-| Declarative AI output | Providers return decoded JSON dictionaries. No generated modules, SQL, shell commands or interpreter execution are used. |
-| Provider isolation | Gemini SDK imports, schema transformation, retry logic and diagnostic interpretation stay inside its adapter. Configuration and factory routing name the provider but do not use SDK objects. |
-| Manifest validation | Generation, publication and saved-manifest loading all run strict Pydantic and semantic checks. Unknown fields, invalid identifiers/references/operations, duplicates and incompatible metrics are rejected. |
-| Application isolation | Locally assigned UUIDs select independent manifest/SQLite directories. Matching names do not replace apps. Symbolic links for app directories, manifests and databases are rejected. |
-| Persistence | A regression test saves in one Python process and opens/edits/deletes in another. Opening an existing app now requires its existing DB and expected records table. |
-| Offline independence | A separate-process UI test opens saved apps and performs CRUD with no key, an unimplemented provider, blocked SDK imports and blocked socket connections. |
-| Failed creation | A new app is published by directory rename only after validation, manifest write and DB initialization. Injected manifest-write, DB-initialization and publication failures leave existing files unchanged and remove staging directories. |
-| Privacy | Generation receives the explicit prompt and canonical schema, without stored records or configured credentials in model contents. The key is used for API authentication. Diagnostics allowlist facts and never log raw API/cleanup errors. Labels/error messages render as plain text. |
-| SQLite safety | Static schema/queries, parameterized data values and transactions are used throughout. Cross-app/cross-collection and SQL-injection regressions preserve unrelated records. |
-| Generation schema | The smaller Gemini grammar does not change canonical local constraints. Regression tests still reject invalid lengths, IDs, counts, references, extra properties and enum definitions. |
-| Phase 2 foundation | Stable field/collection IDs, schema versioning, provider abstraction and separated storage/runtime layers support future work. Phase 2 features themselves are not implemented. |
+**E. Demonstrate generality.** Generate: `Create a university assignment manager with course name, assignment title, deadline date, priority enum Low/Medium/High, completion status boolean, a form and an editable table.` Add several records. Request: `Add a bar chart showing the number of assignments grouped by priority.` Preview/apply and check the counts against the table. No runtime changes are needed.
 
-The audit fixed these confirmed defects:
+**F. Restart offline.** Disconnect the network and relaunch using the **same** `GENOS_DATA_DIR` as your preceding run. Open both apps; check charts on an appropriate revision, create/edit/delete records and verify refresh, view history and restore a revision. After the expense rollback in D, select a chart-bearing historical revision to verify charts again. Rollback continues to retain all current records. To check graceful live failure without waiting the full default timeout, use temporary shell overrides (do not change `.env`):
 
-- Pretty serialization could expand a valid manifest beyond the 100 KB loader limit. Newly saved manifests use compact JSON, with a regression covering a valid specification whose indented form exceeds that limit.
-- SQLite's default create behavior silently replaced missing databases with empty ones. Existing-app opens and subsequent CRUD now use SQLite's `mode=rw`, validate the existing table, and do not initialize or repair it. Only new app creation permits DB initialization.
-- Malformed UTF-8 or excessively nested saved JSON could crash launcher listing. Broken apps are reported and healthy apps remain accessible.
-- Manifest/database file symlinks could alias another app's files despite the app-directory check. They are now rejected.
-- SDK cleanup exceptions could mask a successful response or replace a safe generation error with a raw exception. Cleanup failures now emit only a fixed sanitized diagnostic.
-- Form labels and validation dialogs could interpret generated text as rich text. They now explicitly use plain text. Form/table fields also honor their manifest reference order.
-- Qt's default date range could silently clamp an older valid stored date during editing. Date widgets now support the full ISO-date range accepted by local validation.
+```bash
+GENOS_DATA_DIR=/tmp/genos-phase2-live-acceptance GENOS_MODE=live LLM_PROVIDER=gemini LLM_TIMEOUT_SECONDS=5 LLM_MAX_RETRIES=0 python3 main.py --llm-diagnostics
+```
 
-No existing app, database or `.env` was migrated, rewritten or deleted during the audit. Tests operate only in temporary directories. Existing data/configuration file hashes were checked before and after the work.
+Attempt generation and modification while offline. They should show safe errors, leave existing definitions/records intact, and never fall back to fixtures. A transient failure does not block opening local apps.
 
-Current reliability limits and Phase 2 prerequisites:
-
-- Data is local and unencrypted; back up the data directory. Large tables are loaded in memory, and separate open views refresh their own changes rather than subscribing to shared updates.
-- Ordinary caught creation failures are cleaned up. A process crash, forced termination or failed filesystem cleanup can leave a hidden staging directory; the launcher ignores it. Full power-loss durability and automatic recovery/cleanup are not guaranteed.
-- Corrupted/missing databases are reported, not silently repaired. The audit did not inspect or modify private record contents in existing user databases.
-- Before implementing modification/history/rollback, design explicit schema migrations and immutable revision snapshots; validate a candidate before publication, back up records, and make manifest/data transitions recoverable as one unit. Rollback must address both the manifest and data compatibility. The current new-app staging mechanism alone is not a modification/rollback implementation.
-- Charts require generic schema, verifier and renderer extensions. Keep provider-specific changes inside adapters and keep existing version-1 manifests readable. No charts, modifications, history, migrations or rollback were added in this audit.
-
-## Adding another provider
-
-1. Add `genos/llm/<name>_provider.py`, implementing `LLMProvider.generate(prompt: str, schema: dict) -> dict`. Return plain decoded JSON only.
-2. Keep all SDK imports, schema translation, timeout/retry policy and sanitized errors inside that adapter. Raise `LLMError` without raw provider messages. Never choose fallback services.
-3. Register the adapter in `genos/llm/factory.py`, selected by `LLM_PROVIDER`. Import it lazily inside the selected branch.
-4. Add optional provider configuration in `Settings` and `.env.example`; mark secrets `repr=False`. Document required dependencies. Do not change the runtime, schema, verifier, storage or launcher.
-5. Add adapter contract tests for valid JSON, invalid output, refusals, auth/config errors, bounded transient retries and lazy/offline startup. All callers must continue through `generate_application` for local verification. Future modification must also use the common interface and verify before an atomic save; it is not implemented in Phase 1.
-
-Changing a model within an implemented provider requires only `LLM_MODEL`. Saved applications contain no provider-specific objects and remain usable after provider changes.
+Phase 2 is implemented for this acceptance process. Remaining limitations: no storage-schema evolution/data migrations, no historical record snapshots, in-memory table/group calculations, history loading linear in revision count, limited label space for very many chart groups, and no cross-process UI notifications. Comprehensive UI polish and later phases are outside this implementation. Live Gemini Phase 2 acceptance and the human desktop/network-disconnection demonstration remain manual checks; automated success alone is not a claim that they were performed.

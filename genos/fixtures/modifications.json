@@ -1,0 +1,11 @@
+{
+  "marker": "\nGENOS_MODIFICATION_JSON\n",
+  "rules": [
+    {"keywords": ["invalid response", "malformed"], "action": "invalid"},
+    {"keywords": ["incompatible", "change field type"], "action": "incompatible"},
+    {"keywords": ["remove", "delete"], "action": "remove"},
+    {"keywords": ["move", "reorder"], "action": "reorder"},
+    {"keywords": ["rename"], "action": "rename"}
+  ],
+  "default": "add_charts"
+}

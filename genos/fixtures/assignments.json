@@ -1,0 +1,74 @@
+{
+  "schema_version": "1.0",
+  "name": "University Assignment Manager",
+  "description": "Track assignments locally.",
+  "collections": [
+    {
+      "id": "assignments",
+      "label": "Assignments",
+      "fields": [
+        {
+          "id": "course",
+          "label": "Course name",
+          "type": "text"
+        },
+        {
+          "id": "title",
+          "label": "Assignment title",
+          "type": "text"
+        },
+        {
+          "id": "deadline",
+          "label": "Deadline",
+          "type": "date"
+        },
+        {
+          "id": "priority",
+          "label": "Priority",
+          "type": "enum",
+          "options": [
+            "Low",
+            "Medium",
+            "High"
+          ]
+        },
+        {
+          "id": "completed",
+          "label": "Completion status",
+          "type": "boolean"
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "heading",
+      "type": "heading",
+      "label": "Assignments"
+    },
+    {
+      "id": "entry",
+      "type": "form",
+      "label": "Add assignment",
+      "collection": "assignments",
+      "operation": "create"
+    },
+    {
+      "id": "records",
+      "type": "table",
+      "label": "Assignments",
+      "collection": "assignments",
+      "actions": [
+        "update",
+        "delete"
+      ]
+    },
+    {
+      "id": "count",
+      "type": "metric",
+      "label": "Assignment count",
+      "collection": "assignments",
+      "operation": "count"
+    }
+  ]
+}

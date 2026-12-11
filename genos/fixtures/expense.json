@@ -22,6 +22,7 @@
           "options": [
             "Food",
             "Travel",
+            "Education",
             "Other"
           ]
         },
@@ -69,6 +70,13 @@
         "update",
         "delete"
       ]
+    },
+    {
+      "id": "transaction_count",
+      "type": "metric",
+      "label": "Transaction count",
+      "collection": "expenses",
+      "operation": "count"
     },
     {
       "id": "total",

@@ -281,3 +281,40 @@ def test_client_cleanup_failure_cannot_replace_success_or_safe_error(client, raw
         with pytest.raises(LLMError, match='authentication failed') as error:
             GeminiProvider(Settings(api_key='private-key')).generate('prompt', {})
     assert 'PRIVATE' not in str(error.value) and 'PRIVATE' not in caplog.text
+
+
+def test_modification_chart_schema_actual_sdk_serialization_offline(monkeypatch, raw, tmp_path, caplog):
+    import httpx
+    import logging
+    from google import genai
+    from genos.modification import propose_modification
+    from genos.manager import ApplicationManager
+    from genos.versions import digest
+    real_client = genai.Client
+    manager = ApplicationManager(tmp_path)
+    app_id = manager.save_new(raw)
+    store = manager.store(app_id)
+    store.create('expenses', dict(amount=99, category='Food', description='PRIVATE-RECORD', date='2026-12-11'))
+    candidate = manager.load(app_id).model_dump()
+    candidate['components'].append(dict(id='chart', type='chart', label='Grouped spending', collection='expenses',
+        chart_type='pie',group_by='category',operation='sum',value_field='amount'))
+    captured=[]
+    def transport(request):
+        body=json.loads(request.content)
+        captured.append(body)
+        assert 'PRIVATE-KEY' not in json.dumps(body) and 'PRIVATE-RECORD' not in json.dumps(body)
+        schema=body['generationConfig']['responseJsonSchema']
+        component=schema['properties']['components']['items']
+        assert 'chart' in component['properties']['type']['enum']
+        assert component['properties']['chart_type']['anyOf'][0]['enum']==['pie','bar']
+        assert 'maxItems' not in json.dumps(schema) and '$ref' not in json.dumps(schema)
+        return httpx.Response(200,json={'candidates':[{'finishReason':'STOP','content':{'role':'model','parts':[{'text':json.dumps(candidate)}]}}]})
+    def offline(**kwargs):
+        kwargs['http_options'].client_args={'transport':httpx.MockTransport(transport)}
+        return real_client(**kwargs)
+    monkeypatch.setattr(genai,'Client',offline)
+    with caplog.at_level(logging.DEBUG,logger='genos.llm.gemini_provider'):
+        proposal=propose_modification(manager.snapshot(app_id),'Add a pie chart',Settings(api_key='PRIVATE-KEY'),None)
+    assert proposal.candidate.components[-1].chart_type=='pie'
+    assert len(captured)==1
+    assert 'PRIVATE' not in caplog.text

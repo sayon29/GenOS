@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate, Signal
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QFormLayout, QLabel, QScrollArea,
     QLineEdit, QPlainTextEdit, QCheckBox, QComboBox, QDateEdit, QPushButton,
@@ -91,19 +91,36 @@ class RecordForm(QWidget):
 
 
 class RuntimeWindow(QMainWindow):
-    def __init__(self, spec, store):
+    modify_requested = Signal()
+    history_requested = Signal()
+    records_changed = Signal()
+
+    def __init__(self, spec, store, *, managed=False):
         super().__init__()
-        self.spec, self.store = spec, store
-        self.tables, self.metrics, self.forms = {}, {}, {}
-        self.setWindowTitle(f'{spec.name} — GenOS')
+        self.managed = managed
         self.resize(850, 700)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.reload_definition(spec, store)
+
+    def reload_definition(self, spec, store):
+        self.spec, self.store = spec, store
+        self.tables, self.metrics, self.forms, self.charts = {}, {}, {}, {}
+        self.setWindowTitle(f'{spec.name} — GenOS')
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         content = QWidget()
         layout = QVBoxLayout(content)
         self.setCentralWidget(scroll)
         scroll.setWidget(content)
+        if self.managed:
+            controls = QHBoxLayout()
+            self.modify_button = QPushButton('Modify with AI')
+            self.modify_button.clicked.connect(self.modify_requested.emit)
+            controls.addWidget(self.modify_button)
+            self.history_button = QPushButton('View version history')
+            self.history_button.clicked.connect(self.history_requested.emit)
+            controls.addWidget(self.history_button)
+            layout.addLayout(controls)
         collections = {c.id: c for c in spec.collections}
         for component in spec.components:
             c = component
@@ -144,6 +161,11 @@ class RuntimeWindow(QMainWindow):
                     button = QPushButton(action.title() + ' selected record')
                     button.clicked.connect(lambda _=False, c=c, table=table, action=action: self.record_action(c, table, action))
                     body.addWidget(button)
+            elif c.type == 'chart':
+                from .charts import ChartCanvas
+                canvas = ChartCanvas(c)
+                self.charts[c.id] = (c, canvas)
+                body.addWidget(canvas)
             else:
                 label = QLabel()
                 self.metrics[c.id] = (c, label)
@@ -173,11 +195,16 @@ class RuntimeWindow(QMainWindow):
         for c, label in self.metrics.values():
             value = self.store.aggregate(c.collection, c.operation, c.fields[0] if c.fields else None)
             label.setText(str(value))
+        if self.charts:
+            from .aggregation import grouped_values
+            for c, canvas in self.charts.values():
+                canvas.render(grouped_values(self.store, c))
 
     def create(self, component, form):
         try:
             self.store.create(component.collection, form.values())
             self.refresh()
+            self.records_changed.emit()
         except Exception as exc:
             self.show_error(exc)
 
@@ -214,5 +241,6 @@ class RuntimeWindow(QMainWindow):
                 if dialog.exec() != QDialog.DialogCode.Accepted:
                     return
             self.refresh()
+            self.records_changed.emit()
         except Exception as exc:
             self.show_error(exc)

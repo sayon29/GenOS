@@ -22,12 +22,15 @@ class Collection(StrictModel):
 
 class Component(StrictModel):
     id: str = Field(pattern=r'^[a-z][a-z0-9_]{0,63}$')
-    type: Literal['heading', 'paragraph', 'form', 'table', 'metric']
+    type: Literal['heading', 'paragraph', 'form', 'table', 'metric', 'chart']
     label: str = Field(min_length=1, max_length=2000)
     collection: str | None = None
     fields: list[str] = Field(default_factory=list, max_length=30)
     operation: Literal['create', 'update', 'delete', 'sum', 'count'] | None = None
     actions: list[Literal['update', 'delete']] = Field(default_factory=list, max_length=2)
+    chart_type: Literal['pie', 'bar'] | None = None
+    group_by: str | None = None
+    value_field: str | None = None
 
 
 class AppSpec(StrictModel):

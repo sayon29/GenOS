@@ -2,8 +2,19 @@
   "default": "notes.json",
   "routes": [
     {
-      "keywords": ["expense", "spending", "transaction"],
+      "keywords": [
+        "expense",
+        "spending",
+        "transaction"
+      ],
       "fixture": "expense.json"
+    },
+    {
+      "keywords": [
+        "assignment",
+        "university"
+      ],
+      "fixture": "assignments.json"
     }
   ]
 }

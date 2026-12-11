@@ -36,6 +36,8 @@ def validate_spec(raw: dict) -> AppSpec:
     for c in spec.components:
         unique(c.fields, 'component field')
         unique(c.actions, 'action')
+        if c.type != 'chart' and any(v is not None for v in (c.chart_type, c.group_by, c.value_field)):
+            raise SpecificationError('Only charts may define chart_type, group_by or value_field.')
         if c.type in ('heading', 'paragraph'):
             if c.collection is not None or c.fields or c.operation is not None or c.actions:
                 raise SpecificationError('Text components cannot reference data or actions.')
@@ -45,7 +47,18 @@ def validate_spec(raw: dict) -> AppSpec:
         fields = {f.id: f for f in collections[c.collection].fields}
         if any(f not in fields for f in c.fields):
             raise SpecificationError('Invalid field reference.')
-        if c.type == 'form':
+        if c.type == 'chart':
+            if c.chart_type is None or c.group_by not in fields or c.fields or c.actions:
+                raise SpecificationError('Charts need a chart type and valid group-by field, without fields/actions.')
+            if fields[c.group_by].type not in ('text', 'enum', 'boolean', 'date', 'integer'):
+                raise SpecificationError('Charts can group text, enum, boolean, date or integer fields.')
+            if c.operation not in ('sum', 'count'):
+                raise SpecificationError('Charts support grouped sum or count only.')
+            if c.operation == 'sum' and (c.value_field not in fields or fields[c.value_field].type not in ('integer', 'number')):
+                raise SpecificationError('Chart sum needs a numeric value_field.')
+            if c.operation == 'count' and c.value_field is not None:
+                raise SpecificationError('Chart count does not use a value_field.')
+        elif c.type == 'form':
             if c.operation != 'create' or c.actions:
                 raise SpecificationError('Forms support the create operation only.')
             if c.fields and any(f.required and f.id not in c.fields for f in fields.values()):
