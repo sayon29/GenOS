@@ -1,0 +1,84 @@
+{
+  "schema_version": "1.0",
+  "name": "Expense Tracker",
+  "description": "A local expenses application.",
+  "collections": [
+    {
+      "id": "expenses",
+      "label": "Expenses",
+      "fields": [
+        {
+          "id": "amount",
+          "label": "Amount",
+          "type": "number",
+          "required": true,
+          "options": []
+        },
+        {
+          "id": "category",
+          "label": "Category",
+          "type": "enum",
+          "required": true,
+          "options": [
+            "Food",
+            "Travel",
+            "Other"
+          ]
+        },
+        {
+          "id": "description",
+          "label": "Description",
+          "type": "text",
+          "required": true,
+          "options": []
+        },
+        {
+          "id": "date",
+          "label": "Date",
+          "type": "date",
+          "required": true,
+          "options": []
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "heading",
+      "type": "heading",
+      "label": "Expenses"
+    },
+    {
+      "id": "intro",
+      "type": "paragraph",
+      "label": "Add records below. Select a table row to edit or delete it."
+    },
+    {
+      "id": "entry",
+      "type": "form",
+      "label": "Add record",
+      "collection": "expenses",
+      "operation": "create"
+    },
+    {
+      "id": "records",
+      "type": "table",
+      "label": "Records",
+      "collection": "expenses",
+      "actions": [
+        "update",
+        "delete"
+      ]
+    },
+    {
+      "id": "total",
+      "type": "metric",
+      "label": "Total spending",
+      "collection": "expenses",
+      "operation": "sum",
+      "fields": [
+        "amount"
+      ]
+    }
+  ]
+}

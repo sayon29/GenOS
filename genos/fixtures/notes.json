@@ -1,0 +1,71 @@
+{
+  "schema_version": "1.0",
+  "name": "Notes",
+  "description": "A local notes application.",
+  "collections": [
+    {
+      "id": "notes",
+      "label": "Notes",
+      "fields": [
+        {
+          "id": "title",
+          "label": "Title",
+          "type": "text",
+          "required": true,
+          "options": []
+        },
+        {
+          "id": "body",
+          "label": "Body",
+          "type": "multiline_text",
+          "required": true,
+          "options": []
+        },
+        {
+          "id": "done",
+          "label": "Done",
+          "type": "boolean",
+          "required": true,
+          "options": []
+        }
+      ]
+    }
+  ],
+  "components": [
+    {
+      "id": "heading",
+      "type": "heading",
+      "label": "Notes"
+    },
+    {
+      "id": "intro",
+      "type": "paragraph",
+      "label": "Add records below. Select a table row to edit or delete it."
+    },
+    {
+      "id": "entry",
+      "type": "form",
+      "label": "Add record",
+      "collection": "notes",
+      "operation": "create"
+    },
+    {
+      "id": "records",
+      "type": "table",
+      "label": "Records",
+      "collection": "notes",
+      "actions": [
+        "update",
+        "delete"
+      ]
+    },
+    {
+      "id": "total",
+      "type": "metric",
+      "label": "Note count",
+      "collection": "notes",
+      "operation": "count",
+      "fields": []
+    }
+  ]
+}
